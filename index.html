@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Internal Copilot</title>
+<style>
+  :root {
+    --ink: #1b1d1a;
+    --ink-soft: #5a5d56;
+    --ink-faint: #8b8e85;
+    --paper: #f7f6f1;
+    --card: #ffffff;
+    --line: #e2e1d8;
+    --accent: #2f6d5b;
+    --accent-soft: #e6efe9;
+    --mark: #fdf3d1;
+    --radius: 12px;
+    --maxw: 780px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.6;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    border-bottom: 1px solid var(--line);
+    padding: 18px 24px;
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+  }
+  header .mark { font-weight: 600; letter-spacing: -0.01em; font-size: 17px; }
+  header .sub { color: var(--ink-faint); font-size: 13px; }
+  main { flex: 1; overflow-y: auto; padding: 24px; }
+  .wrap { max-width: var(--maxw); margin: 0 auto; }
+  .empty { margin: 8vh auto 0; text-align: center; color: var(--ink-soft); }
+  .empty h1 {
+    font-size: 22px; font-weight: 600; color: var(--ink);
+    margin: 0 0 8px; letter-spacing: -0.01em;
+  }
+  .empty p { margin: 0 0 24px; font-size: 15px; }
+  .samples { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+  .samples button {
+    border: 1px solid var(--line); background: var(--card); color: var(--ink-soft);
+    padding: 8px 14px; border-radius: 999px; font-size: 13px; cursor: pointer;
+    transition: border-color .15s, color .15s;
+  }
+  .samples button:hover { border-color: var(--accent); color: var(--accent); }
+  .asked {
+    font-size: 14px; color: var(--ink-faint); margin: 4px 0 18px;
+  }
+  .asked strong { color: var(--ink); font-weight: 600; }
+  .result {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 16px 18px; margin-bottom: 14px;
+  }
+  .result .loc {
+    display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px;
+    font-size: 13px;
+  }
+  .result .rank {
+    color: var(--accent); font-weight: 700; font-size: 12px;
+    background: var(--accent-soft); border-radius: 6px; padding: 1px 7px;
+  }
+  .result .title { font-weight: 600; }
+  .result .path { color: var(--ink-faint); }
+  .result .snippet { font-size: 15px; }
+  .result mark { background: var(--mark); padding: 0 2px; border-radius: 3px; }
+  .result .more {
+    margin-top: 8px; font-size: 13px; color: var(--accent);
+    background: none; border: none; cursor: pointer; padding: 0;
+  }
+  .result .passage {
+    margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line);
+    font-size: 14px; color: var(--ink-soft); white-space: pre-wrap; display: none;
+  }
+  .result.open .passage { display: block; }
+  .thinking { color: var(--ink-faint); font-size: 14px; }
+  .thinking span { animation: blink 1.4s infinite; }
+  @keyframes blink { 0%,80%,100% { opacity:.2 } 40% { opacity:1 } }
+  .none { color: var(--ink-soft); font-size: 15px; }
+  footer { border-top: 1px solid var(--line); padding: 16px 24px; background: var(--paper); }
+  .composer { max-width: var(--maxw); margin: 0 auto; display: flex; gap: 10px; align-items: flex-end; }
+  .composer textarea {
+    flex: 1; resize: none; border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 12px 14px; font: inherit; background: var(--card); color: var(--ink); max-height: 160px;
+  }
+  .composer textarea:focus { outline: none; border-color: var(--accent); }
+  .composer button {
+    background: var(--accent); color: #fff; border: none; border-radius: var(--radius);
+    padding: 12px 20px; font-weight: 600; cursor: pointer;
+  }
+  .composer button:disabled { opacity: .5; cursor: not-allowed; }
+  .hint { max-width: var(--maxw); margin: 8px auto 0; font-size: 12px; color: var(--ink-faint); text-align: center; }
+</style>
+</head>
+<body>
+  <header>
+    <span class="mark">Internal Copilot</span>
+    <span class="sub">Finds the most relevant passages in your company's documents</span>
+  </header>
+
+  <main>
+    <div class="wrap">
+      <div id="empty" class="empty">
+        <h1>Search the company knowledge base</h1>
+        <p>Ask in plain language. You'll get the closest-matching passages, ranked, with their source.</p>
+        <div class="samples" id="samples">
+          <button>How much parental leave do I get?</button>
+          <button>What's the remote work policy?</button>
+          <button>How do I get reimbursed for travel?</button>
+        </div>
+      </div>
+      <div id="results"></div>
+    </div>
+  </main>
+
+  <footer>
+    <div class="composer">
+      <textarea id="input" rows="1" placeholder="Search the knowledge base…"></textarea>
+      <button id="send">Search</button>
+    </div>
+    <div class="hint">Results are passages drawn directly from indexed documents — nothing is generated.</div>
+  </footer>
+
+<script>
+const API = "http://localhost:8000/api/search";
+const results = document.getElementById("results");
+const empty = document.getElementById("empty");
+const input = document.getElementById("input");
+const sendBtn = document.getElementById("send");
+
+input.addEventListener("input", () => {
+  input.style.height = "auto";
+  input.style.height = Math.min(input.scrollHeight, 160) + "px";
+});
+input.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); run(); }
+});
+sendBtn.addEventListener("click", run);
+document.getElementById("samples").addEventListener("click", (e) => {
+  if (e.target.tagName === "BUTTON") { input.value = e.target.textContent; run(); }
+});
+
+function escapeHtml(s) {
+  return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+}
+
+function render(query, data) {
+  empty.style.display = "none";
+  if (!data.results.length) {
+    results.innerHTML = `<div class="asked">Searched for <strong>${escapeHtml(query)}</strong></div>` +
+      `<div class="none">No matching passages found in the indexed documents.</div>`;
+    return;
+  }
+  let html = `<div class="asked">Top passages for <strong>${escapeHtml(query)}</strong></div>`;
+  for (const r of data.results) {
+    const path = r.heading_path ? ` <span class="path">› ${escapeHtml(r.heading_path)}</span>` : "";
+    html += `<div class="result">
+      <div class="loc"><span class="rank">${r.rank}</span>
+        <span><span class="title">${escapeHtml(r.title)}</span>${path}</span></div>
+      <div class="snippet">${escapeHtml(r.snippet)}</div>
+      <button class="more" onclick="this.parentElement.classList.toggle('open');
+        this.textContent = this.parentElement.classList.contains('open') ? 'Hide full passage' : 'Show full passage';">
+        Show full passage</button>
+      <div class="passage">${escapeHtml(r.passage)}</div>
+    </div>`;
+  }
+  results.innerHTML = html;
+}
+
+async function run() {
+  const q = input.value.trim();
+  if (!q) return;
+  empty.style.display = "none";
+  sendBtn.disabled = true;
+  results.innerHTML = `<div class="thinking">Searching the knowledge base<span>…</span></div>`;
+  try {
+    const res = await fetch(API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: q }),
+    });
+    if (!res.ok) throw new Error(res.status);
+    render(q, await res.json());
+  } catch (err) {
+    results.innerHTML = `<div class="none">Couldn't reach the search service. ` +
+      `Make sure the API is running at <code>${API}</code>.</div>`;
+  } finally {
+    sendBtn.disabled = false;
+  }
+}
+</script>
+</body>
+</html>
